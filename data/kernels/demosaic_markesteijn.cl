@@ -596,9 +596,6 @@ markesteijn_homo_threshold(global float *drv0, global float *drv1, global float 
   // take sufficient border into account
   if(x < border || x >= width-border || y < border || y >= height-border) return;
 
-  // note: although *thresh points to a buffer of size width*height*4*sizeof(float) we only need one
-  // float per cell, so we actually use only a quarter of the buffer
-
   const int glidx = mad24(y, width, x);
 
   float tr = fmin(fmin(drv0[glidx], drv1[glidx]), fmin(drv2[glidx], drv3[glidx]));

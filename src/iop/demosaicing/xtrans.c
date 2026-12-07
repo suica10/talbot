@@ -1716,7 +1716,7 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
     dev_gminmax = dt_opencl_alloc_device_buffer(devid, sizeof(float) * 2 * width * height);
     if(dev_gminmax == NULL) goto error;
 
-    dev_aux = dt_opencl_alloc_device_buffer(devid, sizeof(float) * 4 * width * height);
+    dev_aux = dt_opencl_alloc_device_buffer(devid, sizeof(float) * width * height);
     if(dev_aux == NULL) goto error;
 
     // copy from dev_in to first rgb image buffer.
