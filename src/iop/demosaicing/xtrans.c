@@ -1801,18 +1801,13 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
 
       // interpolate red and blue values for solitary green pixels
       const int pad_rb_g = (passes == 1) ? 6 : 5;
-      cl_mem *dev_trgb = dev_rgb;
-      for(int d = 0, i = 1, h = 0; d < 6; d++, i ^= 1, h ^= 2)
       {
-        const char dir[2] = { i, i ^ 1 };
-
-        // we use dev_aux to transport intermediate results from one loop run to the next
-        err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_solitary_green, width, height,
-          CLARG(dev_trgb[0]), CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_rb_g),
-          CLARG(d), CLARRAY(2, dir), CLARG(h), CLARRAY(2, sgreen), CLARG(dev_xtrans));
+        const int xs = (width - 2 * pad_rb_g) / 3 + 1;
+        const int ys = (height - 2 * pad_rb_g) / 3 + 1;
+        err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_solitary_green, xs, ys,
+          CLARG(dev_rgb[0]), CLARG(dev_rgb[1]), CLARG(dev_rgb[2]), CLARG(dev_rgb[3]),
+          CLARG(width), CLARG(height), CLARG(pad_rb_g), CLARRAY(2, sgreen), CLARG(dev_xtrans));
         if(err != CL_SUCCESS) goto error;
-
-        if((d < 2) || (d & 1)) dev_trgb++;
       }
 
       // interpolate red for blue pixels and vice versa

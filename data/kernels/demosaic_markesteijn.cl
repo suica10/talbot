@@ -249,67 +249,64 @@ markesteijn_interpolate_green(global float *rgb_0, global float *rgb_1, global f
 
 
 
-// interpolate red and blue values for solitary green pixels
+// interpolate red and blue values for solitary green pixels.
+// one work item per solitary green pixel; it runs all six directions in sequence and keeps
+// the intermediate result in registers. The pixels written are never read by their neighbors.
 kernel void
-markesteijn_solitary_green(global float *rgb, global float *aux, const int width, const int height, const int border,
-                           const int d, const char2 dir, const int hcomp,
+markesteijn_solitary_green(global float *rgb_0, global float *rgb_1, global float *rgb_2, global float *rgb_3,
+                           const int width, const int height, const int border,
                            const char2 sgreen, global const unsigned char (*const xtrans)[6])
 {
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
+  // first column/row not below border that is congruent to sgreen modulo 3
+  const int x0 = border + (((sgreen.x - border) % 3) + 3) % 3;
+  const int y0 = border + (((sgreen.y - border) % 3) + 3) % 3;
+  const int x = x0 + 3 * get_global_id(0);
+  const int y = y0 + 3 * get_global_id(1);
 
-  // take sufficient border into account
-  if(x < border || x >= width-border || y < border || y >= height-border) return;
-
-  // read directly from global memory: only 1 in 9 pixels is processed here, so a local tile
-  // costs more than it saves; the pixels written (solitary greens) are never read by their neighbors
-  global const float *buff = rgb + 4 * mad24(y, width, x);
-  const int stride = width;
-
-  // we only work on solitary green pixels
-  if((x - sgreen.x) % 3 != 0 || (y - sgreen.y) % 3 != 0) return;
+  if(x >= width-border || y >= height-border) return;
 
   // the color of the pixel right to this one
-  int h = FCxtrans(y, x + 1, xtrans);
+  const int h0 = FCxtrans(y, x + 1, xtrans);
 
-  // the complement according to this run
-  h ^= hcomp;
-
-  // center aux and rgb around current pixel
   const int glidx = 4 * mad24(y, width, x);
-  aux += glidx;
-  rgb += glidx;
+
+  // buffer used in direction d
+  global float *rgbs[6] = { rgb_0 + glidx, rgb_1 + glidx, rgb_2 + glidx, rgb_2 + glidx, rgb_3 + glidx, rgb_3 + glidx };
 
   float color[4] = { 0.0f };
-  float ocolor[4] = { 0.0f };
 
-  if(d > 0)
-    for(int c = 0; c < 4; c++) ocolor[c] = color[c] = aux[c];
-
-  float diff = 0.0f;
-
-  const int i = 4 * mad24(dir.y, stride, dir.x);
-
-  for(int c = 0; c < 2; c++, h ^= 2)
+  for(int d = 0; d < 6; d++)
   {
-    const int off = i << c;
-    const float g = 2.0f * buff[1] - (buff + off)[1] - (buff - off)[1];
-    color[h] = g + (buff + off)[h] + (buff - off)[h];
-    diff += (d > 1) ? fsquare((buff + off)[1] - (buff - off)[1] - (buff + off)[h] + (buff - off)[h])
-                      + fsquare(g)
-                    : 0.0f;
+    global const float *buff = rgbs[d];
+    const float ocolor3 = color[3];
+    float ocolor[2] = { color[0], color[2] };
+
+    // direction and complement alternate with d
+    const int dx = 1 - (d & 1);
+    const int dy = d & 1;
+    int h = h0 ^ ((d & 1) * 2);
+
+    float diff = 0.0f;
+    const int i = 4 * mad24(dy, width, dx);
+
+    for(int c = 0; c < 2; c++, h ^= 2)
+    {
+      const int off = i << c;
+      const float g = 2.0f * buff[1] - (buff + off)[1] - (buff - off)[1];
+      color[h] = g + (buff + off)[h] + (buff - off)[h];
+      diff += (d > 1) ? fsquare((buff + off)[1] - (buff - off)[1] - (buff + off)[h] + (buff - off)[h])
+                        + fsquare(g)
+                      : 0.0f;
+    }
+
+    color[3] = diff;
+
+    if((d > 1) && (d & 1))
+      for(int c = 0; c < 2; c++) color[c * 2] = (ocolor3 < diff) ? ocolor[c] : color[c * 2];
+
+    if((d < 2) || (d & 1))
+      for(int c = 0; c < 2; c++) rgbs[d][c * 2] = color[c * 2] / 2.0f;
   }
-
-  color[3] = diff;
-
-  if((d > 1) && (d & 1))
-    for(int c = 0; c < 2; c++) color[c * 2] = (ocolor[3] < diff) ? ocolor[c * 2] : color[c * 2];
-
-  if((d < 2) || (d & 1))
-    for(int c = 0; c < 2; c++) rgb[c * 2] = color[c * 2] / 2.0f;
-
-  for(int c = 0; c < 4; c++)
-    aux[c] = color[c];
 }
 
 
