@@ -1918,7 +1918,7 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
     // plus a second local buffer of one byte per cell for the counts
     dt_opencl_local_buffer_t locopt_homo_sum
       = (dt_opencl_local_buffer_t){ .xoffset = 2*3, .xfactor = 1, .yoffset = 2*3, .yfactor = 1,
-                                    .cellsize = sizeof(float) + sizeof(uchar), .overhead = 0,
+                                    .cellsize = sizeof(float) + sizeof(char), .overhead = 0,
                                     .sizex = 1 << 8, .sizey = 1 << 8 };
 
     err = dt_opencl_local_buffer_opt(devid, gd->kernel_markesteijn_homo_sum, &locopt_homo_sum);
@@ -1932,7 +1932,7 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
         CLARG(dev_drv[d]), CLARG(dev_aux), CLARG(dev_homosum[d]),
         CLARG(width), CLARG(height), CLARG(pad_tile),
         CLLOCAL(sizeof(float) * (locopt_homo_sum.sizex + 2*3) * (locopt_homo_sum.sizey + 2*3)),
-        CLLOCAL(sizeof(uchar) * (locopt_homo_sum.sizex + 2*2) * (locopt_homo_sum.sizey + 2*2)));
+        CLLOCAL(sizeof(char) * (locopt_homo_sum.sizex + 2*2) * (locopt_homo_sum.sizey + 2*2)));
       if(err != CL_SUCCESS) goto error;
     }
 
