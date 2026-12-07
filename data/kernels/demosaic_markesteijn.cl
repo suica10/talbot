@@ -253,53 +253,18 @@ markesteijn_interpolate_green(global float *rgb_0, global float *rgb_1, global f
 kernel void
 markesteijn_solitary_green(global float *rgb, global float *aux, const int width, const int height, const int border,
                            const int d, const char2 dir, const int hcomp,
-                           const char2 sgreen, global const unsigned char (*const xtrans)[6], local float *buffer)
+                           const char2 sgreen, global const unsigned char (*const xtrans)[6])
 {
   const int x = get_global_id(0);
   const int y = get_global_id(1);
-  const int xlsz = get_local_size(0);
-  const int ylsz = get_local_size(1);
-  const int xlid = get_local_id(0);
-  const int ylid = get_local_id(1);
-  const int xgid = get_group_id(0);
-  const int ygid = get_group_id(1);
-
-  // individual control variable in this work group and the work group size
-  const int l = mad24(ylid, xlsz, xlid);
-  const int lsz = mul24(xlsz, ylsz);
-
-  // stride and maximum capacity of local buffer
-  // cells of 4*float per pixel with a surrounding border of 2 cells
-  const int stride = xlsz + 2*2;
-  const int maxbuf = mul24(stride, ylsz + 2*2);
-
-  // coordinates of top left pixel of buffer
-  // this is 2 pixel left and above of the work group origin
-  const int xul = mul24(xgid, xlsz) - 2;
-  const int yul = mul24(ygid, ylsz) - 2;
-
-  // total size of rgb (in units of 4*float)
-  const int rgb_max = mul24(width, height);
-
-  // we locally buffer rgb to speed-up reading
-  for(int n = 0; n <= maxbuf/lsz; n++)
-  {
-    const int bufidx = mad24(n, lsz, l);
-    if(bufidx >= maxbuf) continue;
-    const int xx = xul + bufidx % stride;
-    const int yy = yul + bufidx / stride;
-    const int inidx = mad24(yy, width, xx);
-    const float4 pixel = (inidx >= 0 && inidx < rgb_max) ? vload4(inidx, rgb) : (float4)0.0f;
-    vstore4(pixel, bufidx, buffer);
-  }
-
-  barrier(CLK_LOCAL_MEM_FENCE);
-
-  // center the local buffer around current x,y-Pixel
-  local float *buff = buffer +  4 * mad24(ylid + 2, stride, xlid + 2);
 
   // take sufficient border into account
   if(x < border || x >= width-border || y < border || y >= height-border) return;
+
+  // read directly from global memory: only 1 in 9 pixels is processed here, so a local tile
+  // costs more than it saves; the pixels written (solitary greens) are never read by their neighbors
+  global const float *buff = rgb + 4 * mad24(y, width, x);
+  const int stride = width;
 
   // we only work on solitary green pixels
   if((x - sgreen.x) % 3 != 0 || (y - sgreen.y) % 3 != 0) return;
