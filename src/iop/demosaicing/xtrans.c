@@ -1650,7 +1650,6 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
 
   const int devid = piece->pipe->devid;
 
-  cl_mem dev_tmptmp = NULL;
   cl_mem dev_rgbv[8] =    { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   cl_mem dev_drv[8] =     { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   cl_mem dev_homo[8] =    { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
@@ -1896,17 +1895,11 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
 
     for(int d = 0; d < ndir; d++)
     {
-      // convert to perceptual YPbPr colorspace
-      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_convert_yuv, width, height,
-        CLARG(dev_rgb[d]), CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_yuv));
-      if(err != CL_SUCCESS) goto error;
-
-
-      // differentiate in all directions
+      // convert to perceptual YPbPr colorspace and differentiate
       const size_t sizes_diff[2] = { ROUNDUP(width, locopt_diff.sizex), ROUNDUP(height, locopt_diff.sizey) };
       const size_t local_diff[2] = { locopt_diff.sizex, locopt_diff.sizey };
       err = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_markesteijn_differentiate, sizes_diff, local_diff,
-        CLARG(dev_aux), CLARG(dev_drv[d]),
+        CLARG(dev_rgb[d]), CLARG(dev_drv[d]),
         CLARG(width), CLARG(height), CLARG(pad_yuv), CLARG(d), CLLOCAL(sizeof(float) * 4 * (locopt_diff.sizex + 2*1) * (locopt_diff.sizey + 2*1)));
       if(err != CL_SUCCESS) goto error;
     }
@@ -1923,16 +1916,19 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
     }
 
     // get thresholds for homogeneity map (store them in dev_aux)
-    for(int d = 0; d < ndir; d++)
+    const int pad_homo = (passes == 1) ? 10 : 15;
     {
-      const int pad_homo = (passes == 1) ? 10 : 15;
+      // unused directions get a valid buffer that the kernel does not read
+      cl_mem dd[8];
+      for(int n = 0; n < 8; n++) dd[n] = dev_drv[n] ? dev_drv[n] : dev_drv[0];
       err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_homo_threshold, width, height,
-        CLARG(dev_drv[d]), CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_homo), CLARG(d));
+        CLARG(dd[0]), CLARG(dd[1]), CLARG(dd[2]), CLARG(dd[3]),
+        CLARG(dd[4]), CLARG(dd[5]), CLARG(dd[6]), CLARG(dd[7]),
+        CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_homo), CLARG(ndir));
       if(err != CL_SUCCESS) goto error;
     }
 
     // set homogeneity maps
-    const int pad_homo = (passes == 1) ? 10 : 15;
     dt_opencl_local_buffer_t locopt_homo
       = (dt_opencl_local_buffer_t){ .xoffset = 2*1, .xfactor = 1, .yoffset = 2*1, .yfactor = 1,
                                     .cellsize = 1 * sizeof(float), .overhead = 0,
@@ -1977,67 +1973,20 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
       if(err != CL_SUCCESS) goto error;
     }
 
-    // get maximum of homogeneity maps (store in dev_aux)
-    for(int d = 0; d < ndir; d++)
+    // pick the best direction(s) by homogeneity and write the normalized result to the output;
+    // unused directions get a valid buffer that the kernel does not read
     {
-      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_homo_max, width, height,
-        CLARG(dev_homosum[d]), CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_tile), CLARG(d));
-      if(err != CL_SUCCESS) goto error;
-    }
-
-    // adjust maximum value
-    err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_homo_max_corr, width, height,
-        CLARG(dev_aux), CLARG(width), CLARG(height), CLARG(pad_tile));
-    if(err != CL_SUCCESS) goto error;
-
-    // for Markesteijn-3: use only one of two directions if there is a difference in homogeneity
-    for(int d = 0; d < ndir - 4; d++)
-    {
-      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_homo_quench, width, height,
-        CLARG(dev_homosum[d]), CLARG(dev_homosum[d + 4]), CLARG(width), CLARG(height), CLARG(pad_tile));
-      if(err != CL_SUCCESS) goto error;
-    }
-
-    // initialize output image inner part to zero
-    const size_t corigin[2] = { pad_tile, pad_tile };
-    const size_t carea[2] = { width - 2*pad_tile, height - 2*pad_tile};
-    err = dt_opencl_fill_image(devid, dev_out, corigin, carea, 0.0f);
-    if(err != CL_SUCCESS) goto error;
-
-    // need to get another temp image for the output image
-    err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
-    dev_tmptmp = dt_opencl_alloc_device(devid, width, height, sizeof(float) * 4);
-    if(dev_tmptmp == NULL) goto error;
-
-    cl_mem dev_t1 = dev_out;
-    cl_mem dev_t2 = dev_tmptmp;
-
-    // accumulate all contributions
-    for(int d = 0; d < ndir; d++)
-    {
+      cl_mem rr[8], hh[8];
+      for(int n = 0; n < 8; n++)
+      {
+        rr[n] = dev_rgbv[n] ? dev_rgbv[n] : dev_rgbv[0];
+        hh[n] = dev_homosum[n] ? dev_homosum[n] : dev_homosum[0];
+      }
       err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_accu, width, height,
-        CLARG(dev_t1), CLARG(dev_t2), CLARG(dev_rgbv[d]), CLARG(dev_homosum[d]), CLARG(dev_aux), CLARG(width),
-        CLARG(height), CLARG(pad_tile));
-      if(err != CL_SUCCESS) goto error;
-
-      // swap buffers
-      cl_mem dev_t = dev_t2;
-      dev_t2 = dev_t1;
-      dev_t1 = dev_t;
+        CLARG(rr[0]), CLARG(rr[1]), CLARG(rr[2]), CLARG(rr[3]), CLARG(rr[4]), CLARG(rr[5]), CLARG(rr[6]), CLARG(rr[7]),
+        CLARG(hh[0]), CLARG(hh[1]), CLARG(hh[2]), CLARG(hh[3]), CLARG(hh[4]), CLARG(hh[5]), CLARG(hh[6]), CLARG(hh[7]),
+        CLARG(dev_out), CLARG(width), CLARG(height), CLARG(pad_tile), CLARG(ndir));
     }
-
-    // copy output to dev_tmptmp (if not already there)
-    // note: we need to take swap of buffers into account, so current output lies in dev_t1
-    if(dev_t1 != dev_tmptmp)
-    {
-      const size_t region[2] = { width, height };
-      err = dt_opencl_enqueue_copy_image(devid, dev_t1, dev_tmptmp, CLIMG_ORIGIN, CLIMG_ORIGIN, region);
-      if(err != CL_SUCCESS) goto error;
-    }
-
-    // process the final image
-    err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_markesteijn_final, width, height,
-        CLARG(dev_tmptmp), CLARG(dev_out), CLARG(width), CLARG(height), CLARG(pad_tile));
 
 error:
   for(int n = 0; n < 8; n++)
@@ -2049,7 +1998,6 @@ error:
   for(int n = 0; n < 8; n++)
     dt_opencl_release_mem_object(dev_homosum[n]);
   dt_opencl_release_mem_object(dev_gminmax);
-  dt_opencl_release_mem_object(dev_tmptmp);
   dt_opencl_release_mem_object(dev_allhex);
   dt_opencl_release_mem_object(dev_aux);
   if(err != CL_SUCCESS)
