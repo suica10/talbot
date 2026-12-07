@@ -228,7 +228,6 @@ typedef struct dt_iop_demosaic_global_data_t
   int kernel_markesteijn_interpolate_twoxtwo;
   int kernel_markesteijn_differentiate;
   int kernel_markesteijn_homo_threshold;
-  int kernel_markesteijn_homo_set;
   int kernel_markesteijn_homo_sum;
   int kernel_markesteijn_accu;
   int kernel_rcd_populate;
@@ -1566,7 +1565,6 @@ void init_global(dt_iop_module_so_t *self)
   gd->kernel_markesteijn_interpolate_twoxtwo = dt_opencl_create_kernel(markesteijn, "markesteijn_interpolate_twoxtwo");
   gd->kernel_markesteijn_differentiate = dt_opencl_create_kernel(markesteijn, "markesteijn_differentiate");
   gd->kernel_markesteijn_homo_threshold = dt_opencl_create_kernel(markesteijn, "markesteijn_homo_threshold");
-  gd->kernel_markesteijn_homo_set = dt_opencl_create_kernel(markesteijn, "markesteijn_homo_set");
   gd->kernel_markesteijn_homo_sum = dt_opencl_create_kernel(markesteijn, "markesteijn_homo_sum");
   gd->kernel_markesteijn_accu = dt_opencl_create_kernel(markesteijn, "markesteijn_accu");
 
@@ -1660,7 +1658,6 @@ void cleanup_global(dt_iop_module_so_t *self)
   dt_opencl_free_kernel(gd->kernel_markesteijn_interpolate_twoxtwo);
   dt_opencl_free_kernel(gd->kernel_markesteijn_differentiate);
   dt_opencl_free_kernel(gd->kernel_markesteijn_homo_threshold);
-  dt_opencl_free_kernel(gd->kernel_markesteijn_homo_set);
   dt_opencl_free_kernel(gd->kernel_markesteijn_homo_sum);
   dt_opencl_free_kernel(gd->kernel_markesteijn_accu);
   dt_opencl_free_kernel(gd->kernel_rcd_populate);

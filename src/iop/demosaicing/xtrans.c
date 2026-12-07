@@ -1652,7 +1652,6 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
 
   cl_mem dev_rgbv[8] =    { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   cl_mem dev_drv[8] =     { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-  cl_mem dev_homo[8] =    { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   cl_mem dev_homosum[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
   cl_mem dev_gminmax = NULL;
   cl_mem dev_allhex = NULL;
@@ -1904,13 +1903,10 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
       if(err != CL_SUCCESS) goto error;
     }
 
-    // reserve buffers for homogeneity maps and sum maps
+    // reserve buffers for homogeneity sum maps
     err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
     for(int n = 0; n < ndir; n++)
     {
-      dev_homo[n] = dt_opencl_alloc_device_buffer(devid, sizeof(unsigned char) * width * height);
-      if(dev_homo[n] == NULL) goto error;
-
       dev_homosum[n] = dt_opencl_alloc_device_buffer(devid, sizeof(unsigned char) * width * height);
       if(dev_homosum[n] == NULL) goto error;
     }
@@ -1928,36 +1924,11 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
       if(err != CL_SUCCESS) goto error;
     }
 
-    // set homogeneity maps
-    dt_opencl_local_buffer_t locopt_homo
-      = (dt_opencl_local_buffer_t){ .xoffset = 2*1, .xfactor = 1, .yoffset = 2*1, .yfactor = 1,
-                                    .cellsize = 1 * sizeof(float), .overhead = 0,
-                                    .sizex = 1 << 8, .sizey = 1 << 8 };
-
-    err = dt_opencl_local_buffer_opt(devid, gd->kernel_markesteijn_homo_set, &locopt_homo);
-    if(err != CL_SUCCESS) goto error;
-
-    for(int d = 0; d < ndir; d++)
-    {
-      const size_t sizes[2] = { ROUNDUP(width, locopt_homo.sizex),ROUNDUP(height, locopt_homo.sizey) };
-      const size_t local[2] = { locopt_homo.sizex, locopt_homo.sizey };
-      err = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_markesteijn_homo_set, sizes, local,
-        CLARG(dev_drv[d]), CLARG(dev_aux),
-        CLARG(dev_homo[d]), CLARG(width), CLARG(height), CLARG(pad_homo), CLLOCAL(sizeof(float) * (locopt_homo.sizex + 2*1) * (locopt_homo.sizey + 2*1)));
-      if(err != CL_SUCCESS) goto error;
-    }
-
-    // get rid of dev_drv buffers
-    for(int n = 0; n < 8; n++)
-    {
-      dt_opencl_release_mem_object(dev_drv[n]);
-      dev_drv[n] = NULL;
-    }
-
-    // build 5x5 sum of homogeneity maps for each pixel and direction
+    // homogeneity maps and their 5x5 sums, using a border of 3 cells for the derivatives
+    // plus a second local buffer of one byte per cell for the counts
     dt_opencl_local_buffer_t locopt_homo_sum
-      = (dt_opencl_local_buffer_t){ .xoffset = 2*2, .xfactor = 1, .yoffset = 2*2, .yfactor = 1,
-                                    .cellsize = 1 * sizeof(float), .overhead = 0,
+      = (dt_opencl_local_buffer_t){ .xoffset = 2*3, .xfactor = 1, .yoffset = 2*3, .yfactor = 1,
+                                    .cellsize = sizeof(float) + sizeof(uchar), .overhead = 0,
                                     .sizex = 1 << 8, .sizey = 1 << 8 };
 
     err = dt_opencl_local_buffer_opt(devid, gd->kernel_markesteijn_homo_sum, &locopt_homo_sum);
@@ -1968,9 +1939,18 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
       const size_t sizes[2] = { ROUNDUP(width, locopt_homo_sum.sizex), ROUNDUP(height, locopt_homo_sum.sizey) };
       const size_t local[2] = { locopt_homo_sum.sizex, locopt_homo_sum.sizey };
       err = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_markesteijn_homo_sum, sizes, local,
-        CLARG(dev_homo[d]), CLARG(dev_homosum[d]),
-        CLARG(width), CLARG(height), CLARG(pad_tile), CLLOCAL(sizeof(char) * (locopt_homo_sum.sizex + 2*2) * (locopt_homo_sum.sizey + 2*2)));
+        CLARG(dev_drv[d]), CLARG(dev_aux), CLARG(dev_homosum[d]),
+        CLARG(width), CLARG(height), CLARG(pad_tile),
+        CLLOCAL(sizeof(float) * (locopt_homo_sum.sizex + 2*3) * (locopt_homo_sum.sizey + 2*3)),
+        CLLOCAL(sizeof(uchar) * (locopt_homo_sum.sizex + 2*2) * (locopt_homo_sum.sizey + 2*2)));
       if(err != CL_SUCCESS) goto error;
+    }
+
+    // get rid of dev_drv buffers
+    for(int n = 0; n < 8; n++)
+    {
+      dt_opencl_release_mem_object(dev_drv[n]);
+      dev_drv[n] = NULL;
     }
 
     // pick the best direction(s) by homogeneity and write the normalized result to the output;
@@ -1993,8 +1973,6 @@ error:
     dt_opencl_release_mem_object(dev_rgbv[n]);
   for(int n = 0; n < 8; n++)
     dt_opencl_release_mem_object(dev_drv[n]);
-  for(int n = 0; n < 8; n++)
-    dt_opencl_release_mem_object(dev_homo[n]);
   for(int n = 0; n < 8; n++)
     dt_opencl_release_mem_object(dev_homosum[n]);
   dt_opencl_release_mem_object(dev_gminmax);

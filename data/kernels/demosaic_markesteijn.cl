@@ -646,10 +646,13 @@ markesteijn_homo_threshold(global float *drv0, global float *drv1, global float 
   thresh[glidx] = tr;
 }
 
-// set homogeneity maps
+// homogeneity map and its 5x5 sum in one go: for each pixel count the neighbors in its 3x3
+// surrounding whose derivative is within the threshold, then sum these counts over 5x5.
+// buffer holds the derivatives with a border of 3 cells, hbuffer the counts with a border of 2 cells
 kernel void
-markesteijn_homo_set(global float *drv, global float *thresh, global uchar *homo,
-                     const int width, const int height, const int border, local float *buffer)
+markesteijn_homo_sum(global float *drv, global float *thresh, global uchar *homosum,
+                     const int width, const int height, const int border,
+                     local float *buffer, local uchar *hbuffer)
 {
   const int x = get_global_id(0);
   const int y = get_global_id(1);
@@ -660,119 +663,62 @@ markesteijn_homo_set(global float *drv, global float *thresh, global uchar *homo
   const int xgid = get_group_id(0);
   const int ygid = get_group_id(1);
 
-  // individual control variable in this work group and the work group size
   const int l = mad24(ylid, xlsz, xlid);
   const int lsz = mul24(xlsz, ylsz);
 
-  // stride and maximum capacity of local buffer
-  // cells of 1*float per pixel with a surrounding border of 1 cell
-  const int stride = xlsz + 2*1;
-  const int maxbuf = mul24(stride, ylsz + 2*1);
+  const int stride = xlsz + 2*3;
+  const int maxbuf = mul24(stride, ylsz + 2*3);
+  const int hstride = xlsz + 2*2;
+  const int hmaxbuf = mul24(hstride, ylsz + 2*2);
 
-  // coordinates of top left pixel of buffer
-  // this is 1 pixel left and above of the work group origin
-  const int xul = mul24(xgid, xlsz) - 1;
-  const int yul = mul24(ygid, ylsz) - 1;
+  const int xul = mul24(xgid, xlsz) - 3;
+  const int yul = mul24(ygid, ylsz) - 3;
 
-  // total size of drv (in units of 1*float)
-  const int drv_max = mul24(width, height);
-
-  // we locally buffer drv to speed-up reading
   for(int n = 0; n <= maxbuf/lsz; n++)
   {
     const int bufidx = mad24(n, lsz, l);
     if(bufidx >= maxbuf) continue;
     const int xx = xul + bufidx % stride;
     const int yy = yul + bufidx / stride;
-    const int inidx = mad24(yy, width, xx);
-    buffer[bufidx] = (inidx >= 0 && inidx < drv_max) ? drv[inidx] : 0.0f;
+    buffer[bufidx] = (xx >= 0 && xx < width && yy >= 0 && yy < height) ? drv[mad24(yy, width, xx)] : 0.0f;
   }
 
   barrier(CLK_LOCAL_MEM_FENCE);
 
-  // center the local buffer around current x,y-Pixel
-  local float *buff = buffer +  mad24(ylid + 1, stride, xlid + 1);
-
-  // take sufficient border into account
-  if(x < border || x >= width-border || y < border || y >= height-border) return;
-
-  const int glidx = mad24(y, width, x);
-
-  const float tr = fmax(8.0f * thresh[glidx], HOMOGENITY_EPS);
-
-  uchar accu = 0;
-  for(int v = -1; v <= 1; v++)
-    for(int h = -1; h <= 1; h++)
+  // counts for all cells within 2 pixels of this work group; cells outside the image count as 0
+  for(int n = 0; n <= hmaxbuf/lsz; n++)
+  {
+    const int bufidx = mad24(n, lsz, l);
+    if(bufidx >= hmaxbuf) continue;
+    const int hx = bufidx % hstride;
+    const int hy = bufidx / hstride;
+    const int xx = xul + 1 + hx;
+    const int yy = yul + 1 + hy;
+    uchar accu = 0;
+    if(xx >= 0 && xx < width && yy >= 0 && yy < height)
     {
-      const int idx = mad24(v, stride, h);
-      accu += (buff[idx] <= tr) ? 1 : 0;
+      const float tr = fmax(8.0f * thresh[mad24(yy, width, xx)], HOMOGENITY_EPS);
+      // centered on this cell in buffer (offset of 1 cell relative to the count buffer)
+      local float *b = buffer + mad24(hy + 1, stride, hx + 1);
+      for(int v = -1; v <= 1; v++)
+        for(int h = -1; h <= 1; h++)
+          accu += (b[mad24(v, stride, h)] <= tr) ? 1 : 0;
     }
-
-  homo[glidx] = accu;
-}
-
-
-// set homogeneity maps
-kernel void
-markesteijn_homo_sum(global uchar *homo, global uchar *homosum,
-                     const int width, const int height, const int border, local uchar *buffer)
-{
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
-  const int xlsz = get_local_size(0);
-  const int ylsz = get_local_size(1);
-  const int xlid = get_local_id(0);
-  const int ylid = get_local_id(1);
-  const int xgid = get_group_id(0);
-  const int ygid = get_group_id(1);
-
-  // individual control variable in this work group and the work group size
-  const int l = mad24(ylid, xlsz, xlid);
-  const int lsz = mul24(xlsz, ylsz);
-
-  // stride and maximum capacity of local buffer
-  // cells of 1*uchar per pixel with a surrounding border of 2 cells
-  const int stride = xlsz + 2*2;
-  const int maxbuf = mul24(stride, ylsz + 2*2);
-
-  // coordinates of top left pixel of buffer
-  // this is 2 pixel left and above of the work group origin
-  const int xul = mul24(xgid, xlsz) - 2;
-  const int yul = mul24(ygid, ylsz) - 2;
-
-  // total size of homo (in units of 1*uchar)
-  const int homo_max = mul24(width, height);
-
-  // we locally buffer homo to speed-up reading
-  for(int n = 0; n <= maxbuf/lsz; n++)
-  {
-    const int bufidx = mad24(n, lsz, l);
-    if(bufidx >= maxbuf) continue;
-    const int xx = xul + bufidx % stride;
-    const int yy = yul + bufidx / stride;
-    const int inidx = mad24(yy, width, xx);
-    buffer[bufidx] = (inidx >= 0 && inidx < homo_max) ? homo[inidx] : 0;
+    hbuffer[bufidx] = accu;
   }
 
   barrier(CLK_LOCAL_MEM_FENCE);
 
-  // center the local buffer around current x,y-Pixel
-  local uchar *buff = buffer +  mad24(ylid + 2, stride, xlid + 2);
-
-  // take sufficient border into account
   if(x < border || x >= width-border || y < border || y >= height-border) return;
 
-  const int glidx = mad24(y, width, x);
+  local uchar *hbuff = hbuffer + mad24(ylid + 2, hstride, xlid + 2);
 
   uchar accu = 0;
   for(int v = -2; v <= 2; v++)
     for(int h = -2; h <= 2; h++)
-    {
-      const int idx = mad24(v, stride, h);
-      accu += buff[idx];
-    }
+      accu += hbuff[mad24(v, hstride, h)];
 
-  homosum[glidx] = accu;
+  homosum[mad24(y, width, x)] = accu;
 }
 
 
