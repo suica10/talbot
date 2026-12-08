@@ -1,8 +1,18 @@
-# TALBOT AI Engine Task Contract Specification (`v1.0-draft`)
+# TALBOT AI Engine Task Contract Specification (`v1.1`)
 
 - 作成日: 2026-12-08
+- 改訂日: 2026-12-08（`v1.1`）
 - 対象ブランチ: `talbot/engine-contract`（ベース: `talbot/5.6.2-base` / darktable `release-5.6.2`）
 - ステータス: **設計書（コード実装なし）**
+
+### 改訂履歴
+- **`v1.1` (2026-12-08)**: 指示書 #004 の決定 5 件を反映
+  1. ローカル IPC の第一選択プロトコルを HTTP/1.1 + JSON（Named Pipe / Unix Domain Socket 上）に確定（gRPC / MsgPack は不採用）
+  2. F5 パッチキャッシュを `cachedir` 主置きに確定（写真フォルダ横サイドカー不採用）、キャッシュ喪失時はモデルバージョン固定＋`seed` で再生成（サーバーの旧モデルバージョン提供前提を明記）
+  3. モデル一覧 UI を本家 5.6 と TALBOT エンジンで統合表示し、出自バッジ判定用フィールド `origin` をレジストリ応答へ追加
+  4. F3 / F4 の実行位置をハイブリッド方針（対話処理は本体 IOP 適用、重い一発処理はエンジン計算）に確定
+  5. 認証トークン保存先を darktable 既存の `pwstorage`（OS 資格情報ストア）に確定（エンジン側での独自資格情報管理を禁止）
+- **`v1.0-draft` (2026-12-08)**: 初版作成（F1〜F6・データ形式・非同期ジョブモデル・モデル管理・非破壊統合・バージョニング/エラー定義）
 
 ---
 
@@ -12,8 +22,8 @@ TALBOT の AI 機能は、ライセンス境界と配布形態を明確に分離
 
 | 層 | ライセンス | 責務 | 禁止事項 |
 | :--- | :--- | :--- | :--- |
-| **開く層（本体グルー）** | GPL-3.0-or-later | darktable パイプラインからの画像/ROI 切り出し、ジョブ投入・進捗表示、結果（マスク・点群・変位場・差分パッチ・色パラメータ）の非破壊履歴への取り込み | 特定モデル固有の前処理・重み構造・推論ロジックを本体へ持ち込まない |
-| **閉じる層（AI エンジン）** | プロプライエタリ | 推論実行、マッティング、タイル分割/合成、自前モデル管理、学習・最適化パイプライン | 本体メモリ空間への直接リンク（必ず別プロセス IPC または HTTPS API 境界を挟む） |
+| **開く層（本体グルー）** | GPL-3.0-or-later | darktable パイプラインからの画像/ROI 切り出し、ジョブ投入・進捗表示、既存 `pwstorage` による認証トークン管理、結果（マスク・点群・変位場・差分パッチ・色パラメータ）の非破壊履歴への取り込み | 特定モデル固有の前処理・重み構造・推論ロジックを本体へ持ち込まない |
+| **閉じる層（AI エンジン）** | プロプライエタリ | 推論実行、マッティング、タイル分割/合成、自前モデル管理、学習・最適化パイプライン | 本体メモリ空間への直接リンク（必ず別プロセス IPC または HTTPS API 境界を挟む）、および独自の資格情報管理の保持 |
 
 ### 設計原則
 1. **クリーンルーム設計**: 本仕様は darktable 公開コードベースおよび機能要件のみから設計する。
@@ -31,12 +41,17 @@ TALBOT の AI 機能は、ライセンス境界と配布形態を明確に分離
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **F1** | `semantic_parse` | 意味パース（クラス名 → マスク） | 画像（＋任意 ROI / プロンプト点・矩形）、要求クラス名配列 `classes[]` | クラス別グレースケールマスク配列（＋信頼度） | 空、人物、肌、髪、目、歯、服、背景の自動マスク生成 |
 | **F2** | `landmark_detect` | 顔・体のランドマーク検出 | 画像（＋任意 ROI）、検出対象 `targets[]`（`face`, `body`, `hand` 等）、`schema_version` | 正規化座標点群＋信頼度＋バウンディングボックス＋人物 ID | リシェイプ、目・歯・メイク・体型補正の基準点抽出 |
-| **F3** | `mask_guided_process` | マスク駆動の古典画像処理要求 | 画像（＋任意 ROI）、1 つ以上のマスク参照、処理種別 `op`（`freq_sep_smooth`, `color_shift`, `deblemish`, `teeth_whiten` 等）＋汎用パラメータ | 処理済み ROI 画像（または差分パッチ）＋適用アルファ | 美肌（周波数分離系平滑化）、歯・目・服の色/質感補正 |
-| **F4** | `warp_field` | ランドマーク駆動の変形フィールド出力 | 画像寸法（＋任意画像/ROI）、ランドマークセット（F2 出力）、変形パラメータ（部位別強度等） | 2ch float32 相対変位場 `(dx, dy)`（正規化またはピクセル単位）＋有効マスク | 顔・体型・服のリシェイプ（本体またはエンジンでリサンプリング適用） |
-| **F5** | `generative_edit` | 生成系処理（インペインティング等） | 画像（＋任意 ROI）、編集対象マスク、モード（`remove`, `fill`, `bg_replace` 等）、シード値 `seed` | 生成済み ROI 画像＋合成用フェザーアルファ＋再現用メタデータ | 不要物除去、背景補完・差し替え |
+| **F3** | `mask_guided_process` | マスク駆動の古典画像処理要求 | 画像（＋任意 ROI）、1 つ以上のマスク参照、処理種別 `op`（`freq_sep_smooth`, `color_shift`, `deblemish`, `teeth_whiten` 等）＋汎用パラメータ | 処理済み ROI 画像（または差分パッチ＋適用アルファ）、または対話適用向け補助マスク | 美肌（周波数分離系平滑化）、歯・目・服の色/質感補正 |
+| **F4** | `warp_field` | ランドマーク駆動の変形フィールド出力 | 画像寸法（＋任意画像/ROI）、ランドマークセット（F2 出力）、変形パラメータ（部位別強度等） | 2ch float32 相対変位場 `(dx, dy)`（正規化またはピクセル単位）＋有効マスク（重い一発処理時は変形済み ROI 画像も可） | 顔・体型・服のリシェイプ |
+| **F5** | `generative_edit` | 生成系処理（インペインティング等） | 画像（＋任意 ROI）、編集対象マスク、モード（`remove`, `fill`, `bg_replace` 等）、固定 `model_version`（再現時）、シード値 `seed` | 生成済み ROI 画像＋合成用フェザーアルファ＋再現用メタデータ（`model_id`, `model_version`, `seed`） | 不要物除去、背景補完・差し替え |
 | **F6** | `color_stats` | 色統計・カラーマッチ | ソース画像（＋任意参照画像またはターゲットスタイル ID）、任意マスク | 色統計量・変換パラメータ（3D LUT / 3×3 行列 / CDL / トーンカーブ等） | カラーマッチ、ルック転写、肌トーン統一 |
 
-> **パイプライン合成（任意拡張）**: 単一ジョブ内での多段実行が必要な場合は、将来的に `task_type: "pipeline"`（F1〜F6 の DAG 配列）を追加可能な拡張ポイントとして予約する（v1.0 では単一タスク基本）。
+### 1.1 F3 / F4 の実行位置（ハイブリッド方針）
+F3（マスク駆動処理）および F4（ワープ）の実行位置は **ハイブリッド方式** とする。
+- **対話処理**（スライダー調整などリアルタイム応答が必要な操作）: エンジンがマスクまたは変位場 `(dx, dy)` を生成して返し、**darktable 本体側の IOP が適用**する。
+- **重い一発処理**（計算負荷の高い周波数分離・大域補正・単発適用処理）: **エンジン側で画素計算まで完了**し、結果 ROI 画像（または差分パッチ）を返す。
+
+> **パイプライン合成（任意拡張）**: 単一ジョブ内での多段実行が必要な場合は、将来的に `task_type: "pipeline"`（F1〜F6 の DAG 配列）を追加可能な拡張ポイントとして予約する（v1.x では単一タスク基本）。
 
 ---
 
@@ -91,26 +106,27 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
 ## 3. 実行場所の抽象化（ローカル別プロセス / サーバー API）
 
 ### 3.1 共通の非同期ジョブモデル
-ローカル実行・サーバー実行とも、以下の **同一 REST/RPC セマンティクス** を採用する。
+ローカル実行・サーバー実行とも、以下の **同一 HTTP/1.1 + JSON（REST）セマンティクス** を採用する。
 
 1. **見積り（任意・サーバー実行時は推奨）**: `POST /v1/jobs/estimate`
-   - 入力: タスク要求メタデータ（画像バイナリ不要、寸法・モデル ID・タスク種別のみ）
+   - 入力: タスク要求メタデータ（画像バイナリ不要、寸法・モデル ID・`model_version?`・タスク種別のみ）
    - 出力: `{ quote_id, expires_at, execution_target, estimated_credits, current_balance, currency_unit, requires_user_consent }`
 2. **ジョブ投入**: `POST /v1/jobs`
-   - 入力: `{ contract_version, task_type, model_id, input, params, execution_hint, accepted_quote_id? }`
+   - 入力: `{ contract_version, task_type, model_id, model_version?, input, params, execution_hint, accepted_quote_id? }`
    - 出力: `{ job_id, status: "queued" | "running", poll_after_ms }`
 3. **進捗照会**: `GET /v1/jobs/{job_id}`（ローカル IPC ではイベントプッシュ／SSE も可）
    - 出力: `{ job_id, status: "queued" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled", progress: 0.0..1.0, stage?: string, eta_ms?, error? }`
 4. **キャンセル**: `POST /v1/jobs/{job_id}/cancel`
 5. **結果取得**: `GET /v1/jobs/{job_id}/result`
-   - 出力: `{ job_id, contract_version, task_type, status, outputs: [...], metrics: { elapsed_ms, device, credits_charged? }, warnings?: [...] }`
+   - 出力: `{ job_id, contract_version, task_type, status, outputs: [...], metrics: { elapsed_ms, device, model_version, credits_charged? }, warnings?: [...] }`
 
 ### 3.2 トランスポート層の対応
 | 項目 | ローカル別プロセス実行 | サーバー API 実行 |
 | :--- | :--- | :--- |
-| 接続先 | Windows Named Pipe (`\\.\pipe\talbot-engine-<uid>`) / Unix Domain Socket（フォールバック: `127.0.0.1` エフェメラルポート HTTP） | `https://api.<talbot-domain>/v1/...`（TLS 1.3） |
+| プロトコル | **HTTP/1.1 + JSON**（第一選択。gRPC / MsgPack は不採用） | **HTTP/1.1 / HTTP/2 + JSON**（TLS 1.3） |
+| 接続先 | Windows Named Pipe (`\\.\pipe\talbot-engine-<uid>`) / Unix Domain Socket 上の HTTP/1.1（フォールバック: `127.0.0.1` エフェメラルポート HTTP） | `https://api.<talbot-domain>/v1/...` |
 | バイナリ受け渡し | `shm`（共有メモリ）または `file`（mmap 一時ファイル） | `upload_id` / `https_presigned`（圧縮 `f16` / Zstd 対応） |
-| 認証 | プロセス起動時共有のローカルワンタイムトークン（OS 権限分離） | **パスキー（WebAuthn / FIDO2）前提**で取得したセッショントークン（`Authorization: Bearer <token>`）。パスキー認証フロー詳細は本契約範囲外。 |
+| 認証・トークン保存 | プロセス起動時共有のローカルワンタイムトークン（OS 権限分離） | **パスキー（WebAuthn / FIDO2）前提**で取得したセッショントークン（`Authorization: Bearer <token>`）。トークン保存先は **darktable 既存の `pwstorage`（OS 資格情報ストア）** とし、**エンジン側には独自の資格情報管理を持たせない**。パスキー認証フロー詳細は本契約範囲外。 |
 | クレジット | `estimated_credits: 0`、`requires_user_consent: false` | `POST /v1/jobs/estimate` で単価・残高・消費見積りを取得し、UI でユーザー了承後に `accepted_quote_id` を付けて実行。課金ロジック自体は範囲外。 |
 
 ---
@@ -124,7 +140,9 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
 {
   "model_id": "talbot.semantic.portrait.v1",
   "version": "1.2.0",
+  "available_versions": ["1.2.0", "1.1.0", "1.0.0"],
   "min_contract_version": "1.0",
+  "origin": "talbot_local",
   "supported_tasks": ["semantic_parse"],
   "execution_targets": ["local", "server"],
   "license_tag": "proprietary_local",
@@ -137,18 +155,25 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
 }
 ```
 
+- **`origin`（UI バッジ判定用の出自フィールド・必須）**:
+  - `upstream_local`: 本家 darktable 5.6 ローカルモデル（インプロセス ONNX）
+  - `talbot_local`: TALBOT ローカルエンジンモデル
+  - `talbot_server`: TALBOT サーバー API モデル
+- **旧モデルバージョンの提供前提（サーバー API）**:
+  - F5（生成編集）等のキャッシュ喪失時再生成を保証するため、サーバー API は履歴に固定記録された旧 `model_version` を指定された場合も当該バージョンで実行結果を返せることを契約前提とする。
 - **`license_tag` の分類**（OSS 公開境界と配布可否を明確化）：
   - `oss_redistributable`: GPL/MIT/Apache 等、OSS として再配布可能なモデル
   - `proprietary_local`: プロプライエタリだがユーザー端末へダウンロードしてローカル推論可能（再配布不可）
   - `server_only`: 重みを端末へ配布せずサーバー API 専用で提供
 
-### 4.2 本家 darktable 5.6 AI 基盤との線引き
+### 4.2 本家 darktable 5.6 AI 基盤との線引きおよび統合 UI
 
-darktable 5.6.2 には既にインプロセス ONNX Runtime 基盤（`src/ai/backend.h`、`data/ai_models.json` の 5 モデル：`mask-object-sam21-small`, `mask-object-segnext-b2hq`, `denoise-nind`, `rawdenoise-nind`, `upscale-realplksr`）が存在する。TALBOT では以下のように明確に役割を分ける。
+darktable 5.6.2 には既にインプロセス ONNX Runtime 基盤（`src/ai/backend.h`、`data/ai_models.json` の 5 モデル：`mask-object-sam21-small`, `mask-object-segnext-b2hq`, `denoise-nind`, `rawdenoise-nind`, `upscale-realplksr`）が存在する。TALBOT では実行基盤を分離しつつ、モデル一覧 UI は統合する。
 
 | 領域 | 担当 | 理由 |
 | :--- | :--- | :--- |
-| 既存 5 モデル（SAM2.1 / SegNext / NIND Denoise / RawNIND / RealPLKSR）の実行・設定 UI・ダウンロード | **本家 darktable 5.6 基盤をそのまま維持** | 上流互換性と GPL 完結性を維持し、不要な書き換えや上流マージ時のコンフリクトを避ける。 |
+| 既存 5 モデル（SAM2.1 / SegNext / NIND Denoise / RawNIND / RealPLKSR）の実行・ダウンロード基盤 | **本家 darktable 5.6 基盤をそのまま維持** | 上流互換性と GPL 完結性を維持し、不要な書き換えや上流マージ時のコンフリクトを避ける。 |
+| モデル一覧 UI 表示 | **本家 5.6 モデルと TALBOT エンジンを 1 つのモデル一覧に統合表示** | ユーザー体験を一本化しつつ、レジストリの `origin` フィールドに基づくバッジ（本家ローカル／TALBOT エンジン／サーバー）で出自を明確に区別する。 |
 | 既存マスク取り込み機構（`dt_masks_form_t` / `raster_mask`）および `distort_hash` ベースのキャッシュ無効化 | **本家 5.6 の仕組みを再利用** | F1（意味パース）の出力マスクを darktable 標準マスクとして全 IOP モジュールから利用可能にするため。 |
 | F1（多クラス意味パース）・F2（顔/体ランドマーク）・F3（マスク駆動レタッチ）・F4（ワープ）・F5（生成除去）・F6（カラーマッチ）およびサーバー実行・クレジット管理・プロプライエタリモデル | **本契約（外部エンジン層）で新規拡張** | GPL 層とプロプライエタリ層をプロセス境界で分離し、ローカル/サーバーを統一契約で扱うため。 |
 
@@ -162,9 +187,9 @@ darktable 5.6.2 には既にインプロセス ONNX Runtime 基盤（`src/ai/bac
 | :--- | :--- | :--- | :--- |
 | **F1 意味マスク** | 既存のラスタマスク / オブジェクトマスク機構へ取り込み、IOP のマスク入力として使用 | `distort_hash` 変化を検知して再生成または座標変換 | 既存マスク機構に乗せるため影響を最小化 |
 | **F2 ランドマーク** | 内部キャッシュ（`imgid` + `distort_hash` キー）および必要に応じ専用 IOP パラメータに保存 | 幾何変換行列の順変換で追従、または再検出 | 編集パラメータの補助データ扱い |
-| **F3 マスク駆動処理** | 専用/汎用 IOP モジュールのパラメータ（マスク参照＋強度・半径等）として履歴記録 | パイプライン再評価時に再適用 | 標準 IOP パラメータとして履歴保存 |
-| **F4 ワープ** | ワープ IOP のパラメータ（ランドマーク参照＋部位別強度）＋変位場キャッシュ | キャッシュ無効化後、変位場を再計算してリサンプリング | 数値パラメータが正であり完全非破壊 |
-| **F5 生成編集** | **ROI 差分パッチ（生成画素＋フェザーアルファ）をキャッシュ保持**し、専用 IOP が非破壊合成。ジョブパラメータ（`model_id`, `seed`, `mask`, `roi`）を履歴へ保存 | 幾何変更前は元のパイプライン位置で合成。キャッシュ喪失時は履歴のパラメータと `seed` から再生成要求が可能 | 元 RAW は一切変更しない（重たい画素データは XMP に入れずローカルキャッシュ管理） |
+| **F3 マスク駆動処理** | ハイブリッド：対話処理はエンジン出力マスク＋強度等を本体 IOP パラメータとして履歴記録、重い一発処理はエンジン計算結果 ROI パッチ（`cachedir`）＋パラメータを保持 | 対話処理はパイプライン再評価時に即時再適用、重い一発処理は必要に応じて再計算 | 標準 IOP パラメータとして履歴保存 |
+| **F4 ワープ** | ハイブリッド：対話処理はエンジン出力の変位場キャッシュ＋部位別強度を本体ワープ IOP が適用、重い一発処理はエンジン計算結果を保持 | キャッシュ無効化後、変位場を再計算してリサンプリング | 数値パラメータが正であり完全非破壊 |
+| **F5 生成編集** | **ROI 差分パッチ（生成画素＋フェザーアルファ）を `cachedir` 主置きで保持**（写真フォルダ横のサイドカー方式は採らない）し、専用 IOP が非破壊合成。ジョブパラメータ（`model_id`, **固定 `model_version`**, `seed`, `mask`, `roi`）を履歴へ保存 | 幾何変更前は元のパイプライン位置で合成。**キャッシュ喪失時は履歴の固定 `model_version`＋`seed` 等で再生成**（サーバー API は旧モデルバージョンを返せる前提） | 元 RAW および写真フォルダは一切汚さない（重たい画素データは XMP に入れず `cachedir` 管理） |
 | **F6 色統計** | 適用パラメータ（LUT / CDL / 強度）を IOP 履歴へ純粋な数値として保存 | 通常のカラー IOP と同様に完全再計算可能 | 完全非破壊・軽量 |
 
 ---
