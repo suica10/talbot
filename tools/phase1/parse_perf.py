@@ -26,7 +26,7 @@ BENCH_MOD_RE = re.compile(
     r"\[bench module\s+([^\]]+)\]\s+[`']([^'`]+)'\s+takes\s+([0-9.]+)s"
 )
 TILING_PT_RE = re.compile(
-    r"(?:default \*tiled\* ptp|tiling).*?(\d+)\s*x\s*(\d+)\s*tiles"
+    r"(?:(?:default|process)\s+\*tiled\*\s+(?:cl_)?(?:ptp|roi)|tiling).*?(\d+)\s*x\s*(\d+)\s*tiles"
 )
 TILING_CPU_RE = re.compile(r"processed\s+[`']([^'`]+)'\s+on\s+CPU\s+\(tiling\)")
 
