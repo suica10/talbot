@@ -1,11 +1,18 @@
-# TALBOT AI Engine Task Contract Specification (`v1.1`)
+# TALBOT AI Engine Task Contract Specification (`v1.2`)
 
 - 作成日: 2026-12-08
-- 改訂日: 2026-12-08（`v1.1`）
+- 改訂日: 2026-12-08（`v1.2`）
 - 対象ブランチ: `talbot/engine-contract`（ベース: `talbot/5.6.2-base` / darktable `release-5.6.2`）
 - ステータス: **設計書（コード実装なし）**
 
 ### 改訂履歴
+- **`v1.2` (2026-12-08)**: 指示書 #008（垂直スライス試作 #007 フィードバック）の決定 6 件を反映
+  1. Windows ローカル IPC の第一選択を **AF_UNIX ドメインソケット** へ変更し、Named Pipe を第一選択から外した（**#004 決定 1 の Named Pipe 第一選択を本決定で改訂**）。`libcurl` + Python `socket` による全 OS 単一の HTTP クライアント実装を前提とする
+  2. `BinaryRef` に IEEE 754 little-endian・packed 配列（`stride` 省略時の既定式）を明記し、`DELETE /v1/jobs/{job_id}`（出力一時ファイル破棄）および `owner_cleanup` 責務規約を追加
+  3. ローカル実行向けに `f32_rgba`（4ch interleaved、alpha 無視）を `pixel_format` 候補へ追加（サーバー転送は `f32_rgb` / `f16_rgb` のまま）
+  4. 全エンドポイントのトップレベル JSON キー例と HTTP ステータスコード表（`200`/`202`/`400`/`404`/`409`）を付録 A として追加・固定
+  5. `GET /v1/capabilities` に `requires_estimate` を追加し、ローカルは `estimate` 省略可、サーバーは必須と明記
+  6. §5 の F1 行に永続化の二段構成（ランタイムは `raster_masks` へ供給、セッション跨ぎは `cachedir` のマスクバイナリキャッシュ（`imgid`＋`distort_hash` キー）＋履歴の `(model_id, model_version, classes)` で再読込／再生成）を明記
 - **`v1.1` (2026-12-08)**: 指示書 #004 の決定 5 件を反映
   1. ローカル IPC の第一選択プロトコルを HTTP/1.1 + JSON（Named Pipe / Unix Domain Socket 上）に確定（gRPC / MsgPack は不採用）
   2. F5 パッチキャッシュを `cachedir` 主置きに確定（写真フォルダ横サイドカー不採用）、キャッシュ喪失時はモデルバージョン固定＋`seed` で再生成（サーバーの旧モデルバージョン提供前提を明記）
@@ -60,8 +67,9 @@ F3（マスク駆動処理）および F4（ワープ）の実行位置は **ハ
 ### 2.1 画像（`ImageBuffer`）
 darktable の内部パイプライン（32bit 浮動小数点、シーン参照線形 RGB）との精度劣化・色ズレを防ぐため、以下を標準とする。
 
-- **ピクセル形式**:
-  - 推奨（高精度）: `f32_rgb`（32-bit IEEE 754 float, interleaved RGB, 3ch）または `f16_rgb`（転送量半減オプション、サーバー API 向け）
+- **ピクセル形式（`pixel_format`）**:
+  - ローカル実行向け（高精度）: `f32_rgba`（32-bit IEEE 754 float, interleaved RGBA, 4ch、alpha チャンネルは推論時に無視；darktable パイプラインの 4ch バッファを変換なしで渡す用途）または `f32_rgb`（32-bit IEEE 754 float, interleaved RGB, 3ch）
+  - サーバー転送向け（高精度）: `f32_rgb` または `f16_rgb`（転送量半減オプション。`f32_rgba` はサーバー転送には使用しない）
   - 補助（プレビュー/軽量推論向け）: `u8_srgb` / `u16_rgb`
 - **色空間（`color_space`）**:
   - `linear_rec2020`（darktable 既定ワーキングプロファイルと一致、推奨）
@@ -72,8 +80,12 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
   - 座標系は **入力画像フルサイズ基準のピクセル整数座標** `roi: { x, y, width, height }` と、元画像全体サイズ `full_size: { width, height }` を常に併記する。
   - `roi` 省略時は画像全体を表す。
 - **バイナリ受け渡し（`BinaryRef`）**:
+  - バイトオーダとメモリ配置: 浮動小数点バッファ（`f32_rgba` / `f32_rgb` / `f16_rgb`、マスク `f32`、変位場 `f32` 等）のバイトオーダは **IEEE 754 little-endian** とする。配列は **packed 配列** を標準とし、`stride_bytes`（行ストライド）省略時の既定式は `stride_bytes = width * channels * bytes_per_sample`（パディングなし）とする。
   - ローカル実行: `scheme: "shm"`（共有メモリ名＋オフセット＋サイズ）または `scheme: "file"`（一時 mmap ファイルパス）。ゼロコピーに近い高速転送を実現し、JSON 内に画素データを埋め込まない。
   - サーバー実行: `scheme: "upload_id"`（事前アップロード済みオブジェクト ID）または `scheme: "https_presigned"`（署名付き URL による直接 PUT/GET）。
+  - **`owner_cleanup` 責務規約**:
+    - 入力側一時リソース（本体グルーが生成してエンジンへ渡す `BinaryRef`）の破棄責務は **呼び出し側（本体グルー）** が負う。
+    - 出力側一時リソース（エンジンが生成して本体グルーへ返す `BinaryRef`）は `owner_cleanup` 規約に基づき、本体グルーが `GET /v1/jobs/{job_id}/result` で取り込みを完了した後に `DELETE /v1/jobs/{job_id}` を呼び出して破棄する（エンジンプロセス終了時の孤立一時ファイル回収もエンジン側の責務とする）。
 
 ### 2.2 マスク（`MaskBuffer`）
 - **形式**: 1ch グレースケールラスタ。
@@ -108,7 +120,10 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
 ### 3.1 共通の非同期ジョブモデル
 ローカル実行・サーバー実行とも、以下の **同一 HTTP/1.1 + JSON（REST）セマンティクス** を採用する。
 
-1. **見積り（任意・サーバー実行時は推奨）**: `POST /v1/jobs/estimate`
+0. **機能・契約照会**: `GET /v1/capabilities`
+   - 出力: `{ contract_versions, supported_tasks, execution_target, requires_estimate, max_payload_bytes?, supported_pixel_formats? }`
+   - `requires_estimate`（boolean）: ジョブ投入前の `POST /v1/jobs/estimate` 呼び出し要否を示す。**ローカル実行は `false`（`estimate` 省略可）、サーバー実行は `true`（`estimate` 必須）** とする。
+1. **見積り（ローカルは省略可・サーバー実行時は必須）**: `POST /v1/jobs/estimate`
    - 入力: タスク要求メタデータ（画像バイナリ不要、寸法・モデル ID・`model_version?`・タスク種別のみ）
    - 出力: `{ quote_id, expires_at, execution_target, estimated_credits, current_balance, currency_unit, requires_user_consent }`
 2. **ジョブ投入**: `POST /v1/jobs`
@@ -119,12 +134,15 @@ darktable の内部パイプライン（32bit 浮動小数点、シーン参照�
 4. **キャンセル**: `POST /v1/jobs/{job_id}/cancel`
 5. **結果取得**: `GET /v1/jobs/{job_id}/result`
    - 出力: `{ job_id, contract_version, task_type, status, outputs: [...], metrics: { elapsed_ms, device, model_version, credits_charged? }, warnings?: [...] }`
+6. **ジョブ・出力一時ファイル破棄**: `DELETE /v1/jobs/{job_id}`
+   - 用途: 結果取り込み完了後、エンジンが保持するジョブ状態および出力一時ファイル（`owner_cleanup` 対象）を明示的に破棄する。
+   - 出力: `{ job_id, deleted: true }`
 
 ### 3.2 トランスポート層の対応
 | 項目 | ローカル別プロセス実行 | サーバー API 実行 |
 | :--- | :--- | :--- |
 | プロトコル | **HTTP/1.1 + JSON**（第一選択。gRPC / MsgPack は不採用） | **HTTP/1.1 / HTTP/2 + JSON**（TLS 1.3） |
-| 接続先 | Windows Named Pipe (`\\.\pipe\talbot-engine-<uid>`) / Unix Domain Socket 上の HTTP/1.1（フォールバック: `127.0.0.1` エフェメラルポート HTTP） | `https://api.<talbot-domain>/v1/...` |
+| 接続先 | **AF_UNIX ドメインソケット**上の HTTP/1.1（Windows / Linux / macOS 共通の第一選択。Named Pipe は第一選択から外す）。`libcurl` + Python `socket` による全 OS 単一の HTTP クライアント実装を前提とする（フォールバック: `127.0.0.1` エフェメラルポート HTTP） | `https://api.<talbot-domain>/v1/...` |
 | バイナリ受け渡し | `shm`（共有メモリ）または `file`（mmap 一時ファイル） | `upload_id` / `https_presigned`（圧縮 `f16` / Zstd 対応） |
 | 認証・トークン保存 | プロセス起動時共有のローカルワンタイムトークン（OS 権限分離） | **パスキー（WebAuthn / FIDO2）前提**で取得したセッショントークン（`Authorization: Bearer <token>`）。トークン保存先は **darktable 既存の `pwstorage`（OS 資格情報ストア）** とし、**エンジン側には独自の資格情報管理を持たせない**。パスキー認証フロー詳細は本契約範囲外。 |
 | クレジット | `estimated_credits: 0`、`requires_user_consent: false` | `POST /v1/jobs/estimate` で単価・残高・消費見積りを取得し、UI でユーザー了承後に `accepted_quote_id` を付けて実行。課金ロジック自体は範囲外。 |
@@ -185,7 +203,7 @@ darktable 5.6.2 には既にインプロセス ONNX Runtime 基盤（`src/ai/bac
 
 | タスク種別 | darktable 側での保持形態 | 幾何変更（クロップ・回転・レンズ補正）時の挙動 | XMP / 本家 darktable 互換性 |
 | :--- | :--- | :--- | :--- |
-| **F1 意味マスク** | 既存のラスタマスク / オブジェクトマスク機構へ取り込み、IOP のマスク入力として使用 | `distort_hash` 変化を検知して再生成または座標変換 | 既存マスク機構に乗せるため影響を最小化 |
+| **F1 意味マスク** | **二段構成**：① ランタイムは既存の `raster_masks`（ラスタマスク／オブジェクトマスク機構）へ供給し、各 IOP のマスク入力として使用。② セッション跨ぎは `cachedir` のマスクバイナリキャッシュ（`imgid`＋`distort_hash` キー）＋編集履歴の `(model_id, model_version, classes)` で再読込／再生成 | `distort_hash` 変化を検知し、キャッシュ不一致時は履歴の `(model_id, model_version, classes)` を用いて再生成または座標変換 | 既存 `raster_masks` 機構を利用し、重いマスクバイナリは `cachedir` に分離して XMP には軽量メタデータのみ保存するため影響を最小化 |
 | **F2 ランドマーク** | 内部キャッシュ（`imgid` + `distort_hash` キー）および必要に応じ専用 IOP パラメータに保存 | 幾何変換行列の順変換で追従、または再検出 | 編集パラメータの補助データ扱い |
 | **F3 マスク駆動処理** | ハイブリッド：対話処理はエンジン出力マスク＋強度等を本体 IOP パラメータとして履歴記録、重い一発処理はエンジン計算結果 ROI パッチ（`cachedir`）＋パラメータを保持 | 対話処理はパイプライン再評価時に即時再適用、重い一発処理は必要に応じて再計算 | 標準 IOP パラメータとして履歴保存 |
 | **F4 ワープ** | ハイブリッド：対話処理はエンジン出力の変位場キャッシュ＋部位別強度を本体ワープ IOP が適用、重い一発処理はエンジン計算結果を保持 | キャッシュ無効化後、変位場を再計算してリサンプリング | 数値パラメータが正であり完全非破壊 |
@@ -238,3 +256,32 @@ darktable 5.6.2 には既にインプロセス ONNX Runtime 基盤（`src/ai/bac
 - **部分成功（`status: "partial_success"`）の扱い**:
   - 例: F1 で `["skin", "hair", "teeth"]` を要求し、`skin` と `hair` は生成できたが画像内に `teeth` が検出されなかった場合、または複数顔のうち一部のみランドマーク検出できた場合。
   - `outputs` 配列に成功分をすべて格納した上で、`warnings[]` に `{ target, code, message }` を記録して返す。本体グルーは成功分を取り込みつつ、未検出項目を非致命的通知として扱う。
+
+---
+
+## 付録 A. エンドポイント別トップレベル JSON キーと HTTP ステータスコード
+
+### A.1 全エンドポイントのトップレベル JSON キー例
+
+| エンドポイント | リクエスト JSON（トップレベルキー） | レスポンス JSON（トップレベルキー） |
+| :--- | :--- | :--- |
+| `GET /v1/capabilities` | （ボディなし） | `contract_versions`, `supported_tasks`, `execution_target`, `requires_estimate`, `supported_pixel_formats?`, `max_payload_bytes?` |
+| `GET /v1/models` | （ボディなし） | `models`（§4.1 定義のモデルオブジェクト配列） |
+| `POST /v1/jobs/estimate` | `contract_version`, `task_type`, `model_id`, `model_version?`, `input`（寸法・形式メタデータのみ）, `params?` | `quote_id`, `expires_at`, `execution_target`, `estimated_credits`, `current_balance`, `currency_unit`, `requires_user_consent` |
+| `POST /v1/jobs` | `contract_version`, `task_type`, `model_id`, `model_version?`, `input`, `params`, `execution_hint`, `accepted_quote_id?` | `job_id`, `status`, `poll_after_ms` |
+| `GET /v1/jobs/{job_id}` | （ボディなし） | `job_id`, `status`, `progress`, `stage?`, `eta_ms?`, `error?` |
+| `POST /v1/jobs/{job_id}/cancel` | （ボディなし、または `{}`） | `job_id`, `status` |
+| `GET /v1/jobs/{job_id}/result` | （ボディなし） | `job_id`, `contract_version`, `task_type`, `status`, `outputs`, `metrics`, `warnings?` |
+| `DELETE /v1/jobs/{job_id}` | （ボディなし） | `job_id`, `deleted` |
+
+> エラー応答時（4xx / 5xx）のトップレベルキーは全エンドポイント共通で `error`（§6.2 参照）とする。
+
+### A.2 HTTP ステータスコード表
+
+| ステータスコード | 意味 | 対象エンドポイント・代表的な発生条件 |
+| :--- | :--- | :--- |
+| **`200 OK`** | 同期処理成功 | `GET /v1/capabilities`、`GET /v1/models`、`POST /v1/jobs/estimate`、`GET /v1/jobs/{job_id}`、`POST /v1/jobs/{job_id}/cancel`、`GET /v1/jobs/{job_id}/result`、`DELETE /v1/jobs/{job_id}` の正常完了 |
+| **`202 Accepted`** | 非同期ジョブ受付完了 | `POST /v1/jobs` でジョブが受理され、`queued` または `running` へ遷移した場合 |
+| **`400 Bad Request`** | リクエスト不正 | 必須フィールド欠落、不正な ROI / `pixel_format` / `color_space`、`UNSUPPORTED_CONTRACT`、`MODEL_LICENSE_RESTRICTED`、サーバー実行時の `accepted_quote_id` 欠落等 |
+| **`404 Not Found`** | リソース不在 | 指定した `job_id`、`model_id` / `model_version`、または `quote_id` が存在しない場合 |
+| **`409 Conflict`** | 状態競合 | 完了済み・キャンセル済みジョブへの `POST /cancel`、未完了（`queued` / `running`）ジョブへの `GET /result`、期限切れ・使用済み見積り（`QUOTE_EXPIRED`）等 |
