@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "description": "Configurable class-to-prompt variants for TALBOT Phase 2 bake-off (minimum 3 variants per class).",
+  "classes": {
+    "hair": [
+      "hair",
+      "person's hair",
+      "hair on head"
+    ],
+    "sky": [
+      "sky",
+      "background sky",
+      "sky with clouds"
+    ],
+    "person": [
+      "person",
+      "human body",
+      "portrait subject"
+    ],
+    "skin": [
+      "human skin",
+      "face skin",
+      "exposed skin"
+    ],
+    "teeth": [
+      "teeth",
+      "human teeth",
+      "teeth in mouth"
+    ],
+    "eyes": [
+      "eyes",
+      "human eyes",
+      "person's eyes"
+    ],
+    "clothes": [
+      "clothes",
+      "clothing",
+      "person's outfit"
+    ],
+    "background": [
+      "background",
+      "scene background",
+      "area behind subject"
+    ]
+  }
+}
