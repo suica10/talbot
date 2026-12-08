@@ -1,5 +1,6 @@
 
 #define MyAppName "darktable"
+#define MyAppDisplayName "TALBOT"
 #define MyAppVersion "${PROJECT_VERSION}"
 #define MyAppVersionLength Len(MyAppVersion)
 
@@ -17,13 +18,13 @@
 ; for testing, respectively), so it makes sense to use the application name
 ; along with the release/non-release discriminator as the AppId.
 AppId={#MyAppName}{code:SuffixIfNotRelease}
-AppName={#MyAppName}
+AppName={#MyAppDisplayName}
 AppVersion={#MyAppVersion}
 
 ; By default AppVername (and UninstallDisplayName) contains the word "version"
 ; between the app name and the version number. We don't want it, the presence
 ; of this word doesn't improve anything, it's just not needed.
-AppVerName={#MyAppName} {#MyAppVersion}
+AppVerName={#MyAppDisplayName} {#MyAppVersion}
 
 AppCopyright={#MyAppCopyright}
 AppPublisher={#MyAppPublisher}
@@ -52,7 +53,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 ChangesAssociations=yes
-DefaultGroupName={#MyAppName}{code:SuffixIfNotRelease}
+DefaultGroupName={#MyAppDisplayName}{code:SuffixIfNotRelease}
 AllowNoIcons=yes
 
 ; For potential future contributors:
@@ -121,7 +122,7 @@ Source: "LICENSE";  DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignorevers
 ;
 Root: HKA; Subkey: "SOFTWARE\Classes\Directory\shell\ImportFolderIntoDarktable"; \
   ValueType: string; Flags: uninsdeletekey; \
-  ValueData: "Import folder into darktable"
+  ValueData: "Import folder into TALBOT"
 Root: HKA; Subkey: "SOFTWARE\Classes\Directory\shell\ImportFolderIntoDarktable"; \
   ValueType: string; Flags: uninsdeletekey; \
   ValueName: "Icon"; ValueData: """{app}\bin\{#MyAppExeName}"",0"
@@ -135,7 +136,7 @@ Root: HKA; Subkey: "SOFTWARE\Classes\Directory\shell\ImportFolderIntoDarktable\c
 ;
 Root: HKA; Subkey: "SOFTWARE\Classes\*\shell\ImportImageIntoDarktable"; \
   ValueType: string; Flags: uninsdeletekey; \
-  ValueData: "Import into darktable"
+  ValueData: "Import into TALBOT"
 Root: HKA; Subkey: "SOFTWARE\Classes\*\shell\ImportImageIntoDarktable"; \
   ValueType: string; Flags: uninsdeletekey; \
   ValueName: "Icon"; ValueData: """{app}\bin\{#MyAppExeName}"",0"
@@ -191,11 +192,11 @@ Root: HKA; Subkey: "{code:EnvironmentKey}"; \
   Flags: uninsdeletevalue
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\bin\{#MyAppExeName}"
-Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\bin\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; \
-  Filename: "{app}\bin\{#MyAppName}"; WorkingDir: "{app}"; Tasks: quicklaunchicon
+Name: "{group}\{#MyAppDisplayName}"; Filename: "{app}\bin\{#MyAppExeName}"
+Name: "{group}\{cm:UninstallProgram,{#MyAppDisplayName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppDisplayName}"; Filename: "{app}\bin\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppDisplayName}"; \
+  Filename: "{app}\bin\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: quicklaunchicon
 
 [Run]
 Filename: "https://docs.darktable.org/usermanual/development/"; \
@@ -203,7 +204,7 @@ Filename: "https://docs.darktable.org/usermanual/development/"; \
   Flags: postinstall shellexec runasoriginaluser skipifsilent
 
 Filename: "{app}\bin\{#MyAppExeName}"; \
-  Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; \
+  Description: "{cm:LaunchProgram,{#StringChange(MyAppDisplayName, '&', '&&')}}"; \
   Flags: nowait postinstall skipifsilent
 
 [Code]

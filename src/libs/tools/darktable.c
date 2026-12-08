@@ -248,7 +248,7 @@ static gboolean _lib_darktable_draw_callback(GtkWidget *widget,
 
     pango_layout_set_font_description(layout, font_desc);
 
-    pango_layout_set_text(layout, PACKAGE_NAME, -1);
+    pango_layout_set_text(layout, APP_DISPLAY_NAME, -1);
     cairo_set_source_rgba(cr, tmpcolor->red, tmpcolor->green, tmpcolor->blue, 0.7);
     cairo_move_to(cr, d->image_width + DT_PIXEL_APPLY_DPI(3.0), DT_PIXEL_APPLY_DPI(5.0));
     pango_cairo_show_layout(cr, layout);

@@ -22,12 +22,12 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName",      "The darktable team"
-      VALUE "FileDescription",  "darktable photo workflow software"
+      VALUE "FileDescription",  "TALBOT photo workflow software"
       VALUE "FileVersion",      "${PROJECT_VERSION}"
       VALUE "InternalName",     "darktable"
       VALUE "LegalCopyright",   "Copyright \xa9 2009-" LAST_COMMIT_YEAR
       VALUE "OriginalFilename", "darktable.exe"
-      VALUE "ProductName",      "darktable"
+      VALUE "ProductName",      "TALBOT"
       VALUE "ProductVersion",   "${PROJECT_VERSION}"
     END
   END

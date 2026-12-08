@@ -1,5 +1,13 @@
-[![icon](/data/pixmaps/idbutton.png?raw=true)](https://www.darktable.org/) darktable [![GitHub Workflow Status (branch)](https://img.shields.io/github/actions/workflow/status/darktable-org/darktable/ci.yml?branch=master)](https://github.com/darktable-org/darktable/actions/workflows/ci.yml?query=branch%3Amaster+is%3Acompleted+event%3Apush) [![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/470/badge)](https://bestpractices.coreinfrastructure.org/projects/470)
-=========
+[![icon](/data/pixmaps/idbutton.png?raw=true)](https://github.com/suica10/talbot) TALBOT
+======
+
+**TALBOT** is an open source photography workflow application and non-destructive RAW developer forked from [darktable](https://www.darktable.org/) (based on `release-5.6.2`). Named after William Henry Fox Talbot, inventor of the negative-positive photographic process.
+
+> **Upstream Acknowledgment**: TALBOT is built directly on the work of the [darktable developers and contributors](https://github.com/darktable-org/darktable). All upstream licenses (GPL-3.0-or-later), copyrights, and full compatibility with darktable's executable names, configuration directory, library database, and XMP sidecars are preserved.
+
+---
+
+darktable (upstream) overview:
 
 darktable is an open source photography workflow application and non-destructive raw developer - a virtual lighttable and darkroom for photographers. It manages your digital negatives in a database, lets you view them through a zoomable lighttable and enables you to develop raw images, enhance them and export them to local or remote storage.
 

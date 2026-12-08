@@ -80,7 +80,7 @@ if(WIN32)
     SET(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/data/pixmaps/dt_logo_128x128.ico")
     SET(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/data/pixmaps/dt_logo_128x128.ico")
     SET(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\${CMAKE_PROJECT_NAME}.exe")
-    SET(CPACK_NSIS_DISPLAY_NAME "darktable")
+    SET(CPACK_NSIS_DISPLAY_NAME "TALBOT")
     SET(CPACK_NSIS_HELP_LINK "https://www.darktable.org/install/")
     SET(CPACK_NSIS_URL_INFO_ABOUT "https://www.darktable.org/")
     SET(CPACK_NSIS_MODIFY_PATH OFF)
@@ -115,7 +115,7 @@ endif(WIN32)
 include(CPack)
 
 # More descriptive names for each of the components
-CPACK_ADD_COMPONENT(DTApplication DISPLAY_NAME "darktable main application" REQUIRED)
+CPACK_ADD_COMPONENT(DTApplication DISPLAY_NAME "TALBOT main application" REQUIRED)
 CPACK_ADD_COMPONENT(DTDebugSymbols DISPLAY_NAME "Debug symbols" REQUIRED)
 CPACK_ADD_COMPONENT(DTDocuments DISPLAY_NAME "Documentation and help files")
 

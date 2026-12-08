@@ -7,6 +7,7 @@
 // it butchers @@ and ${} :(
 
 #define PACKAGE_NAME "@CMAKE_PROJECT_NAME@"
+#define APP_DISPLAY_NAME "@APP_DISPLAY_NAME@"
 #define PACKAGE_BUGREPORT "https://github.com/darktable-org/darktable/issues/new/choose"
 #define PACKAGE_DOCS "https://www.darktable.org/resources/"
 

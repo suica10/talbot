@@ -23,6 +23,9 @@ else()
   project(darktable VERSION 0 LANGUAGES CXX C)
 endif()
 
+# User-facing display name (kept separate from CMAKE_PROJECT_NAME/PACKAGE_NAME for compatibility)
+set(APP_DISPLAY_NAME "TALBOT")
+
 # Allow forcing the C/CPP compiler that is actually used during the compilation
 # to something other than what is used by the cmake run. This is useful when
 # the compiler for some reason breaks the initial cmake checks but works fine
