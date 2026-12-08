@@ -1,0 +1,6 @@
+perf-logs/
+outputs/
+scores.csv
+__pycache__/
+*.pyc
+*.tmp
