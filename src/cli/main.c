@@ -25,6 +25,7 @@
  *  - profit
  */
 
+#include "common/ai_engine_slice.h"
 #include "common/collection.h"
 #include "common/darktable.h"
 #include "common/debug.h"
@@ -231,6 +232,9 @@ int main(int argc, char *arg[])
   gchar *output_ext = NULL;
   char *style = NULL;
   char *library = NULL;
+  const char *engine_f1_endpoint = NULL;
+  const char *engine_f1_model = "talbot.f1.sam21.stub";
+  const char *engine_f1_class = "hair";
   int file_counter = 0;
   int width = 0, height = 0, bpp = 0;
   gboolean verbose = FALSE, high_quality = TRUE, upscale = FALSE,
@@ -426,6 +430,21 @@ int main(int argc, char *arg[])
       else if(!strcmp(arg[k], "-v") || !strcmp(arg[k], "--verbose"))
       {
         verbose = TRUE;
+      }
+      else if(!strcmp(arg[k], "--engine-f1") && argc > k + 1)
+      {
+        k++;
+        engine_f1_endpoint = arg[k];
+      }
+      else if(!strcmp(arg[k], "--engine-model") && argc > k + 1)
+      {
+        k++;
+        engine_f1_model = arg[k];
+      }
+      else if(!strcmp(arg[k], "--engine-class") && argc > k + 1)
+      {
+        k++;
+        engine_f1_class = arg[k];
       }
       else if(!strcmp(arg[k], "--core"))
       {
@@ -661,6 +680,18 @@ int main(int argc, char *arg[])
     if(output_ext)
       g_free(output_ext);
     exit(1);
+  }
+
+  if(engine_f1_endpoint)
+  {
+    const dt_imgid_t first_id = GPOINTER_TO_INT(id_list->data);
+    const int slice_rc = dt_ai_engine_slice_run_f1(first_id, engine_f1_endpoint, engine_f1_model, engine_f1_class);
+    g_list_free(id_list);
+    free(m_arg);
+    g_free(output_filename);
+    if(output_ext) g_free(output_ext);
+    dt_cleanup();
+    exit(slice_rc);
   }
 
   // attach xmp, if requested:

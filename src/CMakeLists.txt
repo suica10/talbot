@@ -488,6 +488,8 @@ else(USE_AI)
   message(STATUS "AI features: disabled")
 endif(USE_AI)
 
+list(APPEND SOURCES "common/ai_engine_slice.c")
+
 if(PNG_VERSION_STRING VERSION_LESS 1.5)
   message(FATAL_ERROR "libpng version 1.5 or newer is required")
 endif()
